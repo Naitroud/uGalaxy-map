@@ -1,4 +1,4 @@
-/* build 2026-11-18c */
+/* build 2026-11-27e: цепочка загрузки app.js -> front-battle.js (механика битвы фронтов) */
 'use strict';
 (() => {
     const node = document.getElementById('galaxy-data'),
@@ -41,6 +41,12 @@
         const script = document.createElement('script');
         script.src = new URL('assets/app.js', root).href;
         script.onerror = () => console.error('Unable to load galaxy application bundle');
+        script.onload = () => { /* фронтовая механика — строго после app.js */
+            const fb = document.createElement('script');
+            fb.src = new URL('assets/front-battle.js', root).href;
+            fb.onerror = () => console.error('[front-battle] модуль не загружен');
+            document.body.append(fb);
+        };
         document.body.append(script);
     });
     /* ==== ДОБАВЛЕНО: индикатор источника данных (только точка на месте status-dot). Выше — исходный код без изменений. ==== */
