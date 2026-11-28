@@ -1,3 +1,5 @@
+/* build 2026-11-28g: кластеризация лёгких классов формациями, Титан/Колосс/Модульный — россыпью; ключ кластера — зона текущего раунда (фикс: приказ о перемещении больше не игнорируется); масштаб спрайтов при толпе */
+/* build 2026-11-28c: перк К.О.Г.И.Т.О.Р. (+3 атака/защита, любой сектор); traitDefense читает глобальный defense; traitHTML — расшифровка построчно в блоке описания; справочник: группа «Атака и Защита» */
 /* build 2026-11-27f: журнал битвы фронтов восстанавливается после пересборки боевого лога (complete()) */
 /* build 2026-11-27e: фикс потери shipClass при сохранении/открытии флота (types() и readTypes()) */
 /* build 2026-11-27d: полностью отключена функция начальной расстановки (UI, ручной блок движка); состав канваса — в диалоге «Состав канваса» */
@@ -1151,7 +1153,7 @@
         })
     });
     // Canonical UI text and engine modifiers share one immutable dictionary.
-    function trait(id, name, benefits, drawbacks, scope, duration, effects = {}) {
+    function trait(id, name, benefits, drawbacks, scope, duration, effects = {}, notes = null) {
         const bonusItems = Array.isArray(benefits) ? benefits : [benefits];
         const neutral = ['Начальное размещение в секторе «Столкновение» не даёт бонус.', 'Срок окончательного бегства не сокращается: обычно 3 завершённых раунда подряд.', 'Прочность (HP) не восстанавливается.'];
         const items = Array.isArray(drawbacks) ? drawbacks : [drawbacks];
@@ -1171,6 +1173,7 @@
             scope,
             duration,
             probabilityNote,
+            notes: Array.isArray(notes) ? notes : notes ? [notes] : null,
             description: bonus + ' ' + downside + ' ' + scope + ' ' + duration + (probabilityNote ? ' ' + probabilityNote : ''),
             ...effects
         };
@@ -1233,7 +1236,11 @@
         cautious_recovery: trait('cautious_recovery', 'Осторожное восстановление', ['Шанс неповиновения −4% при явном приказе движения из сектора «Столкновение» в собственный арьергард или собственный тыл.', 'Результат броска защиты +1 в секторе «Столкновение», если осталось не больше 50% максимальной прочности (HP).'], 'Прочность (HP) не восстанавливается.', 'Снижение неповиновения зависит от конечной цели приказа; защита — только в секторе «Столкновение» при HP не выше половины максимума.', 'Всё сражение, пока соблюдаются условия приказа и HP.', {
             recoveryDisobedience:  - .04,
             woundedCenterDefense: 1
-        })
+        }),
+        kogitor: trait('kogitor', 'К.О.Г.И.Т.О.Р.', ['Результат броска атаки +3.', 'Результат броска защиты +3.'], 'Недостатков нет.', '', '', {
+            attack: 3,
+            defense: 3
+        }, ['К — Комплекс', 'О — Обработки', 'Г — Галактических', 'И — Инцидентов', 'Т — Трассировка', 'О — Оптимизация', 'Р — Регламентация'])
     });
     const shipTraits = freeze({
         repair_drones: trait('repair_drones', 'Ремонтные дроны', '+1 HP, не выше максимума, после третьего завершённого раунда подряд в собственном тылу.', 'Окончательное бегство запрещено.', 'Только собственный тыл; корабль не атакует.', 'Один раз за непрерывное пребывание; выход сбрасывает триггер.', {
@@ -1332,7 +1339,7 @@
         return traitSum(unit, 'attack') + (position === 'center' ? traitSum(unit, 'centerAttack') : 0) + (position === 'guard:' + unit.sideId ? traitSum(unit, 'ownGuardAttack') : 0) + (position.startsWith('rear:') && position !== 'rear:' + unit.sideId ? traitSum(unit, 'foreignRearAttack') : 0) + (unit.emergencyReentryRound != null ? traitSum(unit, 'reentryAttack') : 0);
     }
     function traitDefense(unit, from) {
-        return (unit.position === 'center' ? traitSum(unit, 'centerDefense') + (unit.hp <= unit.maxHp * .5 ? traitSum(unit, 'woundedCenterDefense') : 0) : 0) + (unit.position === 'guard:' + unit.sideId ? traitSum(unit, 'ownGuardDefense') + (from === 'center' ? traitSum(unit, 'screenDefense') : 0) : 0) + (unit.position === 'rear:' + unit.sideId ? traitSum(unit, 'ownRearDefense') + (from === unit.position ? traitSum(unit, 'rearIntruderDefense') : 0) : unit.position.startsWith('rear:') ? traitSum(unit, 'foreignRearDefense') : 0);
+        return traitSum(unit, 'defense') + (unit.position === 'center' ? traitSum(unit, 'centerDefense') + (unit.hp <= unit.maxHp * .5 ? traitSum(unit, 'woundedCenterDefense') : 0) : 0) + (unit.position === 'guard:' + unit.sideId ? traitSum(unit, 'ownGuardDefense') + (from === 'center' ? traitSum(unit, 'screenDefense') : 0) : 0) + (unit.position === 'rear:' + unit.sideId ? traitSum(unit, 'ownRearDefense') + (from === unit.position ? traitSum(unit, 'rearIntruderDefense') : 0) : unit.position.startsWith('rear:') ? traitSum(unit, 'foreignRearDefense') : 0);
     }
     function disobedienceChance(unit, destination) {
         if (unit.position !== 'center' || destination === unit.position || unit.escaped)
@@ -6710,46 +6717,71 @@ frontPathEl(d,{stroke:'rgba(0, 0, 0,.92)','stroke-width':2,'stroke-dasharray':'7
     };
     function positions(round) {
         const now = result.roundSummaries[round - 1]?.unitZones || result.initialUnitZones;
-        return result.units.map((u, i) => {
+        const n = sides.length,
+        heavy = m => m === 'titan' || m === 'kolos' || m === 'modular';
+        const groups = new Map();
+        result.units.forEach((u, i) => {
             const zone = now[i],
-            side = zone === 'center' ? sides.findIndex(s => s.id === u.sideId) : sides.findIndex(s => s.id === zone.split(':')[1]),
-            n = sides.length,
-            base = -Math.PI / 2 + side * 2 * Math.PI / n;
-            const ownIndices = result.units.map((v, j) => now[j] === zone && v.sideId === u.sideId ? j : -1).filter(j => j >= 0),
-            rank = ownIndices.indexOf(i);
-            let radius,
-            angle;
-            const h = ((i * 37 + 11) % 101) / 101,
-            k = ((i * 61 + 7) % 103) / 103;
-            const personality = u.commander?.personality;
-            if (zone === 'center') {
-                radius = 25 + Math.sqrt(h) * 120;
-                angle = i * 2.39996;
-            } else {
-                const rear = zone.startsWith('rear:'),
-                lo = rear ? 276 : 169,
-                hi = rear ? 327 : 252;
-                if (personality === 'tactician') {
-                    const cols = Math.max(2, Math.ceil(Math.sqrt(ownIndices.length)));
-                    radius = lo + 10 + Math.floor(rank / cols) * 11;
-                    angle = base + ((rank % cols) - (cols - 1) / 2) * Math.min(.065, 2 * Math.PI / n / cols * .65);
-                } else if (personality === 'balanced') {
-                    radius = lo + 12 + (rank % 3) * 23;
-                    angle = base + ((rank / 3 % 1) + Math.floor(rank / 3) % 2 * .14 - .5) * 2 * Math.PI / n * .65;
-                } else if (personality === 'cautious') {
-                    radius = hi - 8 - k * 24;
-                    angle = base + (h - .5) * 2 * Math.PI / n * .58;
-                } else {
-                    radius = lo + 8 + k * (hi - lo - 16);
-                    angle = base + (h - .5) * 2 * Math.PI / n * .78;
-                }
-                radius = Math.min(hi - 5, radius);
-            }
-            return {
-                x: 500 + Math.cos(angle) * radius,
-                y: 360 + Math.sin(angle) * radius
-            };
+            key = zone + '|' + u.sideId + '|' + (heavy(u.model) ? 'single:' + i : (u.shipClass || u.model));
+            if (!groups.has(key))
+                groups.set(key, []);
+            groups.get(key).push(i);
         });
+        const out = new Array(result.units.length);
+        for (const [key, idxs] of groups) {
+            const cut = key.indexOf('|'),
+            zone = key.slice(0, cut),
+            rest = key.slice(cut + 1),
+            cut2 = rest.indexOf('|'),
+            sideId = rest.slice(0, cut2),
+            tag = rest.slice(cut2 + 1);
+            const rear = zone.startsWith('rear:'),
+            center = zone === 'center',
+            lo = center ? 25 : rear ? 276 : 169,
+            hi = center ? 145 : rear ? 327 : 252;
+            const sideIdx = center ? sides.findIndex(s => s.id === sideId) : sides.findIndex(s => s.id === zone.split(':')[1]);
+            const base = -Math.PI / 2 + Math.max(0, sideIdx) * 2 * Math.PI / n;
+            const single = tag.startsWith('single:');
+            if (single) {
+                for (const i of idxs) {
+                    const h = ((i * 37 + 11) % 101) / 101,
+                    k = ((i * 61 + 7) % 103) / 103;
+                    let radius,
+                    angle;
+                    if (center) {
+                        radius = 25 + Math.sqrt(h) * 120;
+                        angle = i * 2.39996;
+                    } else {
+                        radius = Math.min(hi - 5, lo + 8 + k * (hi - lo - 16));
+                        angle = base + (h - .5) * 2 * Math.PI / n * .78;
+                    }
+                    out[i] = {
+                        x: 500 + Math.cos(angle) * radius,
+                        y: 360 + Math.sin(angle) * radius
+                    };
+                }
+                continue;
+            }
+            const step = idxs.length > 100 ? 9 : idxs.length > 30 ? 11 : 13,
+            personality = result.units[idxs[0]].commander?.personality;
+            const rowsMax = Math.max(1, Math.floor((hi - lo - 8) / step)),
+            cols = Math.max(1, Math.ceil(idxs.length / rowsMax)),
+            rowsStart = personality === 'cautious' ? hi - 4 - rowsMax * step : (lo + hi - rowsMax * step) / 2;
+            for (let r = 0; r < idxs.length; r++) {
+                const i = idxs[r],
+                col = r % cols,
+                row = Math.floor(r / cols);
+                const radius = Math.max(lo + 3, Math.min(hi - 3, rowsStart + row * step + step / 2)),
+                arcLen = (center ? 2 * Math.PI : 2 * Math.PI / n * .72) * radius,
+                stepEff = Math.min(step, arcLen / Math.max(1, cols)),
+                angle = base + (col - (cols - 1) / 2 + (row % 2) * .5) * stepEff / radius;
+                out[i] = {
+                    x: 500 + Math.cos(angle) * radius,
+                    y: 360 + Math.sin(angle) * radius
+                };
+            }
+        }
+        return out;
     }
         function drawShield(ctx, x, y, radius, color, bright) {
         const a = Math.max(.15, bright),
@@ -6859,6 +6891,8 @@ frontPathEl(d,{stroke:'rgba(0, 0, 0,.92)','stroke-width':2,'stroke-dasharray':'7
             ctx.font = '8px Arial';
             ctx.fillText(String(a.hp), x, y - 10);
         }
+        const crowd = result.units.length,
+        spriteScale = crowd > 300 ? Math.max(.6, 1 - (crowd - 300) * .4 / 1500) : 1;
         result.units.forEach((u, i) => {
             if (state?.unitEscaped?.[i] ?? false)
                 return;
@@ -6869,11 +6903,11 @@ frontPathEl(d,{stroke:'rgba(0, 0, 0,.92)','stroke-width':2,'stroke-dasharray':'7
                 x: previous[i].x + (pos[i].x - previous[i].x) * lerp,
                 y: previous[i].y + (pos[i].y - previous[i].y) * lerp
             },
-            size = u.model === 'large' ? 7 : u.model === 'small' ? 3.5 : u.model === 'titan' ? 8 : u.model === 'kolos' ? 8 : u.model === 'modular' ? 6 : 5;
+            size = u.model === 'large' ? 7 : u.model === 'small' ? 3.5 : u.model === 'titan' ? 8 : u.model === 'kolos' ? 8 : u.model === 'modular' ? 6 : 5 * spriteScale;
             if (!dead && (u.maxShield || 0) > 0) {
                 const shieldNow = state?.unitShield?.[i] ?? u.maxShield ?? 0;
                 if (shieldNow > 0)
-                    drawShield(ctx, p.x, p.y, SHIELD_RADIUS[u.model] || 11, s.color, shieldNow / (u.maxShield || 1));
+                    drawShield(ctx, p.x, p.y, (SHIELD_RADIUS[u.model] || 11) * spriteScale, s.color, shieldNow / (u.maxShield || 1));
             }
             ctx.globalAlpha = dead ? .18 : .95;
             ctx.strokeStyle = s.color;
@@ -7822,7 +7856,7 @@ frontPathEl(d,{stroke:'rgba(0, 0, 0,.92)','stroke-width':2,'stroke-dasharray':'7
             const t = traits()[id];
             if (!t)
                 return '';
-            return `<div class="commander-trait"><strong>${escape(t.name || id)}</strong><p class="trait-bonus">${escape(t.bonus || t.description || '')}</p><p class="trait-downside">${escape(t.downside || 'Без штрафа.')}</p>${t.scope ? `<p class="trait-scope">Где: ${escape(t.scope)}</p>` : ''}${t.duration ? `<p class="trait-duration">Когда: ${escape(t.duration)}</p>` : ''}</div>`;
+            return `<div class="commander-trait"><strong>${escape(t.name || id)}</strong><p class="trait-bonus">${escape(t.bonus || t.description || '')}</p><p class="trait-downside">${escape(t.downside || 'Без штрафа.')}</p>${t.notes && t.notes.length ? `<div class="trait-desc">${t.notes.map(n => `<div>${escape(n)}</div>`).join('')}</div>` : ''}${t.scope ? `<p class="trait-scope">Где: ${escape(t.scope)}</p>` : ''}${t.duration ? `<p class="trait-duration">Когда: ${escape(t.duration)}</p>` : ''}</div>`;
         }).join('');
     }
     window.CommanderRegistry.traitHTML = traitHTML;
@@ -8434,9 +8468,13 @@ frontPathEl(d,{stroke:'rgba(0, 0, 0,.92)','stroke-width':2,'stroke-dasharray':'7
         cautious_recovery: {
             group: 'Дисциплина',
             effects: [['recoveryDisobedience', ['disobedience', 'center', 'guard', 'rear'], -1], ['woundedCenterDefense', ['defense', 'center'], 1]]
+        },
+        kogitor: {
+            group: 'Атака и Защита',
+            effects: [['attack', ['attack'], 1], ['defense', ['defense'], 1]]
         }
     });
-    const groups = ['Дисциплина', 'Столкновение', 'Арьергард', 'Тыл'];
+    const groups = ['Дисциплина', 'Столкновение', 'Арьергард', 'Тыл', 'Атака и Защита'];
     const selected = new Set();
     function tagsFor(id) {
         const trait = window.BattleEngine?.traits?.[id];

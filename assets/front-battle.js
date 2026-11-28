@@ -1,4 +1,5 @@
-/* front-battle.js — build 2026-11-27i13
+/* front-battle.js — build 2026-11-28i14
+   2026-11-28i14: кнопка «Фронты» перенесена в боевую часть симулятора — командная панель раунда #round-controls (#battle-playback); стили static вместо fixed;
    2026-11-27i13: фикс самоурона фронта — урон победителя применялся самой победившей стороне (инверсия получателя);
    i12: ввод подкрепления СОЗДАЁТ новые корабли по образам классов (R34), а не оживляет мёртвых;
    R28: разблокировка по первым потерям, пауза 3 −1 за победу во фронте (ничья не двигает), счётчик в логе фронта и панели;
@@ -1655,8 +1656,11 @@
     const floatBtn = node('button', '⚔ Фронты', 'fb-float');
     floatBtn.type = 'button';
     floatBtn.hidden = true;
-    const host = $('battle-dialog') || document.body; /* вне dialog он был бы под топ-слоем и некликабелен */
-    host.append(floatBtn);
+    /* i14: кнопка живёт в боевой части симулятора — командная панель раунда #round-controls внутри #battle-playback; */
+    /* панель раунда скрыта в окне настройки состава, поэтому кнопка видна только в бою. Фолбэк — #battle-dialog (top-layer), затем body */
+    const roundBar = $('round-controls'),
+    host = $('battle-dialog') || document.body; /* вне dialog он был бы под топ-слоем и некликабелен */
+    (roundBar || host).append(floatBtn);
     const panel = node('div', null, 'fb-panel');
     panel.hidden = true;
     host.append(panel);
@@ -1765,7 +1769,7 @@
         '.fb-ok{border-color:#5d5038;color:#dfc189}' +
         '.fb-ok:hover{color:#dfc189;background:#172c39}' +
         '.fb-error{color:#ff8a7a;font-size:12px;margin-top:10px;min-height:16px}' +
-        '.fb-float{position:fixed;right:20px;bottom:60px;z-index:60;background:#0b141e;border:1px solid #5d5038;color:#dfc189;border-radius:4px;padding:10px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.4)}' +
+        '.fb-float{position:static;margin-left:auto;background:#0b141e;border:1px solid #5d5038;color:#dfc189;border-radius:4px;padding:10px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.4)}' +
         '.fb-float:hover{background:#172c39}' +
         '.fb-panel{position:fixed;right:20px;bottom:110px;z-index:60;width:min(440px,94vw);max-height:64vh;overflow:auto;padding:18px;border:1px solid #273b4c;border-radius:6px;background:rgba(10,19,28,.98);box-shadow:0 12px 50px rgba(0,0,0,.5)}' +
         '.fb-panel p{margin:4px 0;font-size:13px}' +
